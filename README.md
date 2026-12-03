@@ -15,5 +15,6 @@ Stuff to make life easier along the way: small, standalone tools from running a 
 | [nginx-cert-discovery](zabbix/nginx-cert-discovery/) | Discovers every TLS site nginx serves and watches each certificate's expiry and validity |
 | [alert-hygiene](zabbix/alert-hygiene/) | Notes and a script for fewer, truer alerts |
 | [telegram-relay](zabbix/telegram-relay/) | Sends alerts to Telegram with a per-minute cap and a digest for the overflow |
+| [mobile-push](zabbix/mobile-push/) | Official Zabbix mobile app with rate-limited push and a health check for its bridge adapter |
 
 MIT licensed; see [LICENSE](LICENSE).
