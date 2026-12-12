@@ -38,6 +38,13 @@ DEFAULTS = {
     # e.g. 50, 60 or 64 C) get target = trip - gap and hard limit = trip - trip_hard_gap.
     'trip_target_gap': {'hdd': 9, 'ssd': 7},
     'trip_hard_gap': 4,
+    # Ceilings for hard disks, whatever trip temperature they report: some 8 TB SAS drives say 85 C,
+    # which would allow 76. The defaults are what a 60 C trip gives.
+    'hdd_max': [51, 56],
+    # NVMe drives report a warning threshold instead of a trip temperature. limits['nvme'] is the
+    # ceiling; a drive with a low threshold gets threshold - gap instead.
+    'nvme_target_gap': 15,
+    'nvme_hard_gap': 5,
     # (target, hard limit) in C. Targets are where fan-guard aims to hold the hottest sensor of
     # each kind; at the hard limit it gives control back to the iDRAC at once.
     'limits': {
@@ -45,6 +52,7 @@ DEFAULTS = {
         'cpu':   [65, 80],
         'hdd':   [45, 50],   # fallback for drives without a trip temperature
         'ssd':   [55, 60],   # fallback, as for hdd
+        'nvme':  [60, 70],
         'gpu':   [75, 85],
     },
 }
@@ -58,6 +66,8 @@ WATCH_ONLY = bool(CFG['watch_only'])
 STEP_DOWN, STEP_DOWN_EVERY, STEP_UP, STEP_DOWN_MARGIN = (CFG['step_down'], CFG['step_down_every'],
                                                          CFG['step_up'], CFG['step_down_margin'])
 TRIP_TARGET_GAP, TRIP_HARD_GAP = CFG['trip_target_gap'], CFG['trip_hard_gap']
+HDD_MAX_TARGET, HDD_MAX_HARD = CFG['hdd_max']
+NVME_TARGET_GAP, NVME_HARD_GAP = CFG['nvme_target_gap'], CFG['nvme_hard_gap']
 LIMITS = {**DEFAULTS['limits'], **CFG.get('limits', {})}
 STATE_DIR = '/run/fan-guard'
 
@@ -90,6 +100,30 @@ def fan_rpms():
     return sum(rpms) / len(rpms)
 
 
+def drive_reading(name, rota, a):
+    """(kind, name, celsius, target, hard) from smartctl's output. Raises if there is no temperature."""
+    if name.startswith('nvme'):
+        m = re.search(r'^Temperature:\s+(\d+) Celsius', a, re.M)       # the composite temperature
+        if not m:
+            raise RuntimeError(f'no temperature for {name}')
+        target, hard = LIMITS['nvme']
+        warn = re.search(r'^Warning\s+Comp\. Temp\. Threshold:\s+(\d+) Celsius', a, re.M)
+        if warn:
+            target = min(target, int(warn.group(1)) - NVME_TARGET_GAP)
+            hard = min(hard, int(warn.group(1)) - NVME_HARD_GAP)
+        return 'nvme', name, int(m.group(1)), target, hard
+    m = re.search(r'Current Drive Temperature:\s+(\d+)', a) or re.search(r'^194 .*\s(\d+)(?: \(.*\))?$', a, re.M)
+    if not m:
+        raise RuntimeError(f'no temperature for {name}')
+    kind = 'hdd' if rota == '1' else 'ssd'
+    trip = re.search(r'Drive Trip Temperature:\s+(\d+)', a)
+    target, hard = ((int(trip.group(1)) - TRIP_TARGET_GAP[kind], int(trip.group(1)) - TRIP_HARD_GAP)
+                    if trip else LIMITS[kind])
+    if kind == 'hdd':
+        target, hard = min(target, HDD_MAX_TARGET), min(hard, HDD_MAX_HARD)
+    return kind, name, int(m.group(1)), target, hard
+
+
 def readings():
     """Return [(kind, name, celsius, target, hard)]. Raises if anything expected can't be read."""
     out = []
@@ -110,18 +144,13 @@ def readings():
     for name, typ, rota in (d for d in disks if len(d) == 3):
         if typ != 'disk' or name.startswith('zd'):
             continue
+        # -c adds the NVMe warning threshold; SAS and SATA drives only need -A.
+        opts = ['-A', '-c'] if name.startswith('nvme') else ['-A']
         try:
-            a = subprocess.run(['smartctl', '-A', f'/dev/{name}'], capture_output=True, text=True, timeout=20).stdout
+            a = subprocess.run(['smartctl', *opts, f'/dev/{name}'], capture_output=True, text=True, timeout=20).stdout
         except subprocess.TimeoutExpired:
             raise RuntimeError(f'smartctl timed out on {name}')
-        m = re.search(r'Current Drive Temperature:\s+(\d+)', a) or re.search(r'^194 .*\s(\d+)(?: \(.*\))?$', a, re.M)
-        if not m:
-            raise RuntimeError(f'no temperature for {name}')
-        kind = 'hdd' if rota == '1' else 'ssd'
-        trip = re.search(r'Drive Trip Temperature:\s+(\d+)', a)
-        target, hard = ((int(trip.group(1)) - TRIP_TARGET_GAP[kind], int(trip.group(1)) - TRIP_HARD_GAP)
-                        if trip else LIMITS[kind])
-        out.append((kind, name, int(m.group(1)), target, hard))
+        out.append(drive_reading(name, rota, a))
     if os.path.exists('/usr/bin/nvidia-smi'):
         t = run(['nvidia-smi', '--query-gpu=temperature.gpu', '--format=csv,noheader,nounits']).split()
         if not t:
