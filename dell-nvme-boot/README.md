@@ -116,7 +116,13 @@ efibootmgr -b <old1> -B; efibootmgr -b <old2> -B
 zpool online -e rpool ${ID}-part3  # grow to the card's size
 ```
 
-Then shut down and pull the old drives. **With one card, `rpool` has no redundancy.** Add a second card the same way (partition, `proxmox-boot-tool init`, `zpool attach rpool ${ID}-part3 <second>-part3`) before you detach the last old drive, or accept a single boot drive backed up elsewhere.
+Then shut down and pull the old drives.
+
+A safer order, used in the tested run: put the card first in the boot order, shut down, pull the old drives **while they're still in the pool**, and power on. That boot is your cold-boot test. If it fails, put the drives back and nothing is lost. If it boots, `zpool status` shows them UNAVAIL; detach them by the GUIDs it lists, then run the cleanup above.
+
+**The iDRAC reports critical afterwards.** "Drive N is removed from disk drive bay 1" in the event log holds the iDRAC8's overall health at critical, which SNMP monitoring will alert on. Save the log, then clear it (Server → Logs), and health returns to OK.
+
+**With one card, `rpool` has no redundancy.** Add a second card the same way (partition, `proxmox-boot-tool init`, `zpool attach rpool ${ID}-part3 <second>-part3`) before you detach the last old drive, or accept a single boot drive backed up elsewhere.
 
 ## Backing out
 
@@ -130,4 +136,4 @@ Then shut down and remove the card.
 
 ## Tested
 
-One Dell R730xd (BIOS 2.19.0, iDRAC8 2.86.86.86, UEFI, Secure Boot off) on Proxmox VE 9 with a ZFS mirror `rpool` on two SAS SSDs in the rear flex bays, and one Dell PM1725 1.6 TB AIC (firmware KPYA8D3Q) in an x8 slot. The boot test passed from a warm reboot; *the cold boot, the final detach and a second card are not tested yet.*
+One Dell R730xd (BIOS 2.19.0, iDRAC8 2.86.86.86, UEFI, Secure Boot off) on Proxmox VE 9 with a ZFS mirror `rpool` on two SAS SSDs in the rear flex bays, and one Dell PM1725 1.6 TB AIC (firmware KPYA8D3Q) in an x8 slot. The boot test passed from a warm reboot and from a full power-off with the old drives removed, and the old drives were then detached (pool grown to 1.45 TB). *A second card is not tested yet.*
