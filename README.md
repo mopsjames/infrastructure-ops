@@ -5,6 +5,7 @@ Stuff to make life easier along the way: small, standalone tools from running a 
 | Tool | What it does |
 |---|---|
 | [dell-fan-guard](dell-fan-guard/) | Quieter Dell PowerEdge fans, driven by every temperature including each drive's own SMART limit, and never louder than stock |
+| [dell-nvme-boot](dell-nvme-boot/) | Move a Proxmox ZFS boot pool onto a PCIe NVMe card in a Dell R730xd, live, with a boot test you can undo |
 | [zabbix/](zabbix/) | Zabbix tools and notes, listed below |
 
 ## Zabbix
